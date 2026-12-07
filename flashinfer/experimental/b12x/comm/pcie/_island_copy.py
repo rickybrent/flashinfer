@@ -10,7 +10,11 @@ import torch
 from cutlass import Float32, Int32, Int64, Uint32
 
 from b12x._lib.compile_plan import attach_programs
-from b12x._lib.utils.device import cuda_stream_from_int_or_current, cuda_stream_to_int
+from b12x._lib.utils.device import (
+    cuda_stream_from_int_or_current,
+    cuda_stream_to_int,
+    require_min_compute_sms,
+)
 from b12x._lib.program_cache import program_cache
 from ._dma_kernels import _compile, _fake_ptr, _ptr
 from ._island_rs_cute import (
@@ -560,9 +564,15 @@ def get_packet_programs(rank, threads, device_index):
         counter3 = ptr32(local_base + 128)
 
         def barrier():
+            require_min_compute_sms(
+                1, stream=stream, owner="PCIe island copy rendezvous"
+            )
             rendezvous(counter, publications, arrivals, stream)
 
         def barrier_local():
+            require_min_compute_sms(
+                1, stream=stream, owner="PCIe island copy local rendezvous"
+            )
             rendezvous3(counter3, publications3, arrivals3, stream)
 
         def reduce_four(inputs, dst, words, target_stream=stream):
@@ -748,16 +758,27 @@ def _setup_packet_context(
     counter3 = ptr32(local_base + 128)
     # Bytes [208..223] inside _FLAG_BYTES=256 hold disjoint 3-peer cross-island rendezvous slots.
     arrivals3_cross = tuple(ptr32(local_base + 212 + 4 * i) for i in range(3))
-    publications3_cross = tuple(ptr32(bases[p] + 212 + 4 * i) for i, p in enumerate(cross))
+    publications3_cross = tuple(
+        ptr32(bases[p] + 212 + 4 * i) for i, p in enumerate(cross)
+    )
     counter3_cross = ptr32(local_base + 208)
 
     def barrier():
+        require_min_compute_sms(
+            1, stream=cu_stream, owner="PCIe island copy rendezvous"
+        )
         rendezvous(counter, publications, arrivals, cu_stream)
 
     def barrier_local():
+        require_min_compute_sms(
+            1, stream=cu_stream, owner="PCIe island copy local rendezvous"
+        )
         rendezvous3(counter3, publications3, arrivals3, cu_stream)
 
     def barrier_cross():
+        require_min_compute_sms(
+            1, stream=cu_stream, owner="PCIe island copy cross rendezvous"
+        )
         rendezvous3(counter3_cross, publications3_cross, arrivals3_cross, cu_stream)
 
     return (

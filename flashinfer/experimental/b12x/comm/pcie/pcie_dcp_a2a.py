@@ -11,6 +11,7 @@ import torch
 import torch.distributed as dist
 from torch.distributed import ProcessGroup
 
+from b12x._lib.utils.device import record_min_compute_sms
 from b12x.preparation.types import Plan, require_prepared
 
 from ._tuning import PAIRWISE_BLOCKS
@@ -2543,6 +2544,8 @@ class PCIeDCPA2APool:
             channel = self._new_channel(stream_key)
             self._channels[key] = channel
         self._capture_channel_stack.append(channel)
+        if self.max_concurrent_channels > 1:
+            record_min_compute_sms(DCP_A2A_REQUIRED_SMS * self.max_concurrent_channels)
         try:
             yield channel
         finally:

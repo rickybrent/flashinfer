@@ -16,6 +16,7 @@ import torch
 import torch.distributed as dist
 from torch.distributed import ProcessGroup
 
+from b12x._lib.utils.device import get_visible_sm_count, record_min_compute_sms
 from b12x.preparation.types import Plan, require_prepared
 from ._cuda_ipc import CudaRTError, CudaRTLibrary
 
@@ -214,7 +215,7 @@ def _payload_ready_capability(
         exchange_group=exchange_group,
         setup=lambda: (
             *torch.cuda.get_device_capability(device),
-            torch.cuda.get_device_properties(device).multi_processor_count,
+            get_visible_sm_count(device),
         ),
     )
     capabilities = _broadcast_gather_object(capability, exchange_group)
@@ -798,9 +799,7 @@ def _require_full_grid_residency(
     local_error: BaseException | None = None
     visible_sms = 0
     try:
-        visible_sms = int(
-            torch.cuda.get_device_properties(device).multi_processor_count
-        )
+        visible_sms = int(get_visible_sm_count(device))
         test_visible_sms = int(os.getenv("B12X_PCIE_TEST_VISIBLE_SM_COUNT", "0") or "0")
         if test_visible_sms > 0:
             visible_sms = min(visible_sms, test_visible_sms)
@@ -4523,6 +4522,10 @@ class PCIeOneshotAllReducePool:
             channel = self._new_channel(stream_key)
             self._channels[channel_key] = channel
         with channel.capture(stream=stream):
+            if self.max_concurrent_channels > 1:
+                record_min_compute_sms(
+                    ONESHOT_REQUIRED_SMS * self.max_concurrent_channels
+                )
             self._capture_channel_stack.append(channel)
             try:
                 yield channel

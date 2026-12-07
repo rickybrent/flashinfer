@@ -41,7 +41,7 @@ from b12x._lib.intrinsics.memory import (
 )
 from b12x._lib.intrinsics.packed import pack_f32x2_to_half2
 from b12x._lib.runtime_control import raise_if_kernel_resolution_frozen
-from b12x._lib.utils.device import current_cuda_stream
+from b12x._lib.utils.device import current_cuda_stream, require_min_compute_sms
 from b12x._lib.utils.pointers import make_ptr
 
 
@@ -1490,10 +1490,16 @@ class DmaKernels:
 
     def dma_wait_flag(self, flag_ptr: int, counter_ptr: int) -> None:
         raw = self._require_launchers().wait_flag
+        launch_stream = current_cuda_stream()
+        require_min_compute_sms(
+            1,
+            stream=launch_stream,
+            owner="PCIe DMA wait_flag",
+        )
         raw(
             _ptr(Uint32, flag_ptr, 4),
             _ptr(Uint32, counter_ptr, 4),
-            current_cuda_stream(),
+            launch_stream,
         )
 
     def dma_add(
